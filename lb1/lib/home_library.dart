@@ -63,3 +63,171 @@ typedef ParseResult = ({Book? book, String? error});
 
 /// Агрегована статистика книг за окремим жанром.
 typedef GenreStats = ({int count, int totalPages, double averagePages});
+
+/// Набір вхідних CSV-рядків (містить валідні записи, записи з порушеннями діапазонів та пошкоджені рядки).
+const List<String> rawLibraryRecords = <String>[
+  'Орвелл Дж.;1984;1949;328;Антиутопія;2025-11-12',
+  'Бредбері Р.;451 градус за Фаренгейтом;1953;256;Фантастика;2025-12-03',
+  'Герберт Ф.;Дюна;1965;704;Фантастика;2026-01-18',
+  'Кіз Д.;Квіти для Елджернона;1966;312;Драма;2026-02-05',
+  'Ремарк Е. М.;Три товариші;1936;480;Класика;2026-02-21',
+  'Мартін Р.;Чистий код;2008;464;Програмування;2026-03-14',
+  'Стругацькі А. Б.;Пікнік на узбіччі;1972;224;Фантастика;2026-04-02',
+  'Гакслі О.;Прекрасний новий світ;1932;288;Антиутопія;2026-04-19',
+  'Забужко О.;Польові дослідження з українського сексу;1996;176;Проза;2026-05-10',
+  'Жадан С.;Інтернат;2017;336;Проза;2026-06-01',
+  'Кінг С.;Зелена миля;1996;432;Трилер;2026-06-25',
+  'Гемінґвей Е.;Старий і море;1952;128;Класика;2026-07-14',
+  'Гант Е.;Прагматичний програміст;1999;352;Програмування;2026-08-09',
+  'Франко І. Я.;Захар Беркут;1883;240;Класика;2026-09-15',
+  // Валідний за типами запис із нестандартним форматом автора та некоректним роком видання.
+  'Народна творчість;Літопис стародавній;1200;190;Історія;2026-10-01',
+  // Навмисно пошкоджений запис 1: відсутнє поле дати прочитання.
+  'Помилковий Автор;Книга без дати;2020;200;Драма',
+  // Навмисно пошкоджений запис 2: нечислове значення у кількості сторінок.
+  'Сапковський А.;Відьмак;1993;багато;Фентезі;2026-09-01',
+  // Навмисно пошкоджений запис 3: некоректний формат дати прочитання.
+  'Азімов А.;Фундація;1951;255;Фантастика;не-дата',
+];
+
+/// Створює замикання-лічильник, що фіксує кількість викликів під час обробки записів.
+///
+/// Захоплює локальну змінну [count] із лексичного оточення функції.
+int Function() createRecordCounter({int initialValue = 0}) {
+  int count = initialValue;
+  return () {
+    count += 1;
+    return count;
+  };
+}
+
+/// Створює замикання-предикат для відбору книг із кількістю сторінок не менше [minPages].
+///
+/// Захоплює параметр [minPages] для подальшого використання у конвеєрі `where`.
+bool Function(Book) createMinPagesFilter(int minPages) {
+  return (Book book) => book.pages >= minPages;
+}
+
+/// Розбирає один CSV-рядок [line] у структуру [ParseResult] без використання `try/catch`.
+ParseResult parseBookLine(String line) {
+  final List<String> parts =
+      line.split(fieldSeparator).map((String item) => item.trim()).toList();
+
+  if (parts.length != expectedFieldCount) {
+    return (
+      book: null,
+      error:
+          'Очікувалося $expectedFieldCount полів, отримано ${parts.length}: "$line"',
+    );
+  }
+
+  final String author = parts[0];
+  final String title = parts[1];
+  final int? year = int.tryParse(parts[2]);
+  final int? pages = int.tryParse(parts[3]);
+  final String genre = parts[4];
+  final DateTime? readDate = DateTime.tryParse(parts[5]);
+
+  if (year == null) {
+    return (
+      book: null,
+      error: 'Нечисловий рік видання "${parts[2]}" у записі "$title"',
+    );
+  }
+
+  if (pages == null) {
+    return (
+      book: null,
+      error: 'Нечислова кількість сторінок "${parts[3]}" у записі "$title"',
+    );
+  }
+
+  if (readDate == null) {
+    return (
+      book: null,
+      error: 'Некоректна дата прочитання "${parts[5]}" у записі "$title"',
+    );
+  }
+
+  return (
+    book: (
+      author: author,
+      title: title,
+      year: year,
+      pages: pages,
+      genre: genre,
+      readDate: readDate,
+    ),
+    error: null,
+  );
+}
+
+/// Перевіряє діапазони значень полів запису [book] і повертає перелік виявлених порушень.
+List<String> validateBook(Book book, {DateTime? referenceDate}) {
+  final DateTime current = referenceDate ?? DateTime.now();
+  final List<String> violations = <String>[];
+
+  if (book.author.isEmpty) {
+    violations.add('Порожнє поле автора');
+  } else if (!hasValidAuthorFormat(book.author)) {
+    violations.add(
+      'Автор "${book.author}" не відповідає формату «Прізвище І. Б.»',
+    );
+  }
+
+  if (book.title.isEmpty) {
+    violations.add('Порожня назва книги');
+  }
+
+  if (book.genre.isEmpty) {
+    violations.add('Порожній жанр книги');
+  }
+
+  if (book.year < minPublicationYear || book.year > maxPublicationYear) {
+    violations.add(
+      'Рік видання ${book.year} поза межами [$minPublicationYear..$maxPublicationYear]',
+    );
+  }
+
+  if (book.pages < minPageCount || book.pages > maxPageCount) {
+    violations.add(
+      'Кількість сторінок ${book.pages} поза межами [$minPageCount..$maxPageCount]',
+    );
+  }
+
+  if (book.readDate.year < book.year) {
+    violations.add(
+      'Рік прочитання (${book.readDate.year}) менший за рік видання (${book.year})',
+    );
+  }
+
+  if (book.readDate.isAfter(current)) {
+    violations.add('Дата прочитання не може бути у майбутньому');
+  }
+
+  return violations;
+}
+
+/// Перевіряє відповідність рядка [author] регулярному виразу [authorPattern].
+bool hasValidAuthorFormat(String author) {
+  return authorPattern.hasMatch(author.trim());
+}
+
+/// Маскує середню частину прізвища автора у рядку [author] за допомогою `replaceAllMapped`.
+String maskAuthorSurname(String author) {
+  return author.replaceAllMapped(authorPattern, (Match match) {
+    if (match is! RegExpMatch) {
+      return match.group(0) ?? author;
+    }
+    final String? surname = match.namedGroup('surname');
+    final String? initials = match.namedGroup('initials');
+    if (surname == null || initials == null) {
+      return match.group(0) ?? author;
+    }
+    if (surname.length <= minMaskableSurnameLength) {
+      return '${surname[0]}$maskSymbol $initials';
+    }
+    final String hiddenMiddle = maskSymbol * (surname.length - 2);
+    return '${surname[0]}$hiddenMiddle${surname[surname.length - 1]} $initials';
+  });
+}
