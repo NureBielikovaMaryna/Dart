@@ -231,3 +231,86 @@ String maskAuthorSurname(String author) {
     return '${surname[0]}$hiddenMiddle${surname[surname.length - 1]} $initials';
   });
 }
+
+/// Обчислює вік запису в днях від дати прочитання книги [book] до [referenceDate].
+int calculateDaysSinceRead(Book book, {DateTime? referenceDate}) {
+  final DateTime current = referenceDate ?? DateTime.now();
+  final Duration difference = current.difference(book.readDate);
+  return difference.inDays;
+}
+
+/// Формує текстові описи книг зі списку [books], що мають не менше [minPages] сторінок.
+///
+/// Конвеєр обробки: фільтрація через `where` із замиканням -> перетворення через `map`.
+List<String> formatLongBooksSummaries(
+  List<Book> books, {
+  int minPages = defaultMinPagesThreshold,
+  bool maskAuthors = true,
+  DateTime? referenceDate,
+}) {
+  final bool Function(Book) isLongBook = createMinPagesFilter(minPages);
+
+  return books.where(isLongBook).map((Book book) {
+    final String displayAuthor =
+        maskAuthors ? maskAuthorSurname(book.author) : book.author;
+    final int daysAgo = calculateDaysSinceRead(
+      book,
+      referenceDate: referenceDate,
+    );
+    return '$displayAuthor — «${book.title}» (${book.pages} стор., прочитано $daysAgo дн. тому)';
+  }).toList();
+}
+
+/// Обчислює сумарну кількість сторінок у списку [books], опціонально фільтруючи за [genre].
+///
+/// Конвеєр обробки: `where` -> `map` -> `fold`.
+int calculateTotalPages(List<Book> books, {String? genre}) {
+  return books
+      .where((Book book) => genre == null || book.genre == genre)
+      .map((Book book) => book.pages)
+      .fold<int>(0, (int sum, int pages) => sum + pages);
+}
+
+/// Обчислює середню кількість сторінок у списку [books], опціонально фільтруючи за [genre].
+double calculateAveragePages(List<Book> books, {String? genre}) {
+  final List<int> pageCounts = books
+      .where((Book book) => genre == null || book.genre == genre)
+      .map((Book book) => book.pages)
+      .toList();
+
+  if (pageCounts.isEmpty) {
+    return 0.0;
+  }
+
+  final int total =
+      pageCounts.fold<int>(0, (int sum, int pages) => sum + pages);
+  return total / pageCounts.length;
+}
+
+/// Знаходить книгу з найбільшою кількістю сторінок у списку [books] через згортання `fold`.
+Book? findLongestBook(List<Book> books) {
+  if (books.isEmpty) {
+    return null;
+  }
+  return books.fold<Book>(
+    books.first,
+    (Book longest, Book current) =>
+        current.pages > longest.pages ? current : longest,
+  );
+}
+
+/// Шукає першу книгу вказаного жанру [genre] або повертає резервний запис через `orElse`.
+Book findFirstBookByGenre(List<Book> books, String genre) {
+  return books.firstWhere(
+    (Book book) => book.genre == genre,
+    orElse: () => (
+      author: 'Невідомий А.',
+      title: 'Книгу жанру "$genre" не знайдено',
+      year: minPublicationYear,
+      pages: 0,
+      genre: genre,
+      readDate: DateTime(minPublicationYear),
+    ),
+  );
+}
+
