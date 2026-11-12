@@ -314,3 +314,194 @@ Book findFirstBookByGenre(List<Book> books, String genre) {
   );
 }
 
+/// Групує список книг [books] за жанром у словник `Map<String, List<Book>>`.
+Map<String, List<Book>> groupBooksByGenre(List<Book> books) {
+  final Map<String, List<Book>> grouped = <String, List<Book>>{};
+  for (final Book book in books) {
+    grouped.putIfAbsent(book.genre, () => <Book>[]).add(book);
+  }
+  return grouped;
+}
+
+/// Обчислює агреговану статистику (кількість, суму та середнє сторінок) для кожного жанру.
+Map<String, GenreStats> calculateGenreStats(Map<String, List<Book>> grouped) {
+  return grouped.map((String genre, List<Book> genreBooks) {
+    final int totalPages = genreBooks
+        .map((Book book) => book.pages)
+        .fold<int>(0, (int sum, int pages) => sum + pages);
+    final double averagePages =
+        genreBooks.isEmpty ? 0.0 : totalPages / genreBooks.length;
+    return MapEntry<String, GenreStats>(genre, (
+      count: genreBooks.length,
+      totalPages: totalPages,
+      averagePages: averagePages,
+    ));
+  });
+}
+
+/// Повертає копію списку [books], відсортовану за кількістю сторінок.
+List<Book> sortBooksByPages(List<Book> books, {bool ascending = false}) {
+  final List<Book> sorted = List<Book>.of(books);
+  sorted.sort((Book a, Book b) {
+    final int comparison = a.pages.compareTo(b.pages);
+    return ascending ? comparison : -comparison;
+  });
+  return sorted;
+}
+
+/// Повертає копію списку [books], відсортовану за датою прочитання.
+List<Book> sortBooksByReadDate(List<Book> books, {bool ascending = false}) {
+  final List<Book> sorted = List<Book>.of(books);
+  sorted.sort((Book a, Book b) {
+    final int comparison = a.readDate.compareTo(b.readDate);
+    return ascending ? comparison : -comparison;
+  });
+  return sorted;
+}
+
+/// Формує підсумковий текстовий звіт за сирими записами [rawRecords] із використанням [StringBuffer].
+String buildLibraryReport(
+  List<String> rawRecords, {
+  int topCount = defaultTopCount,
+  bool ascending = false,
+  String separator = defaultColumnSeparator,
+  bool maskAuthors = true,
+  DateTime? referenceDate,
+}) {
+  final DateTime current = referenceDate ?? DateTime.now();
+  final StringBuffer buffer = StringBuffer();
+  final String divider = reportDividerChar * reportDividerWidth;
+
+  final int Function() nextProcessedCount = createRecordCounter();
+  final int Function() nextValidCount = createRecordCounter();
+
+  final List<Book> validBooks = <Book>[];
+  final List<String> parseErrors = <String>[];
+  final List<String> validationWarnings = <String>[];
+
+  int totalProcessed = 0;
+  int totalValid = 0;
+
+  for (final String line in rawRecords) {
+    totalProcessed = nextProcessedCount();
+    final ParseResult parsed = parseBookLine(line);
+    final Book? book = parsed.book;
+    final String? error = parsed.error;
+
+    if (book == null) {
+      parseErrors.add(error ?? 'Невідома помилка розбору рядка');
+      continue;
+    }
+
+    final List<String> violations = validateBook(book, referenceDate: current);
+    if (violations.isNotEmpty) {
+      validationWarnings.add('«${book.title}»: ${violations.join('; ')}');
+      continue;
+    }
+
+    totalValid = nextValidCount();
+    validBooks.add(book);
+  }
+
+  buffer.writeln(divider);
+  buffer.writeln('ЗВІТ ПРО АНАЛІЗ ДОМАШНЬОЇ БІБЛІОТЕКИ');
+  buffer.writeln(divider);
+  buffer.writeln('Оброблено рядків (лічильник-замикання): $totalProcessed');
+  buffer.writeln('Валідних книг: $totalValid');
+  buffer.writeln('Помилок розбору CSV: ${parseErrors.length}');
+  buffer.writeln('Порушень валідації: ${validationWarnings.length}');
+  buffer.writeln();
+
+  buffer.writeln('1. ПОМИЛКИ РОЗБОРУ ТА ВАЛІДАЦІЇ:');
+  for (final String err in parseErrors) {
+    buffer.writeln('  [CSV] $err');
+  }
+  for (final String warn in validationWarnings) {
+    buffer.writeln('  [Діапазон/Формат] $warn');
+  }
+  buffer.writeln();
+
+  final int totalPages = calculateTotalPages(validBooks);
+  final double avgPages = calculateAveragePages(validBooks);
+  final Book? longestBook = findLongestBook(validBooks);
+  final Book sampleGenreBook = findFirstBookByGenre(
+    validBooks,
+    targetSearchGenre,
+  );
+
+  buffer.writeln('2. ЗАГАЛЬНА АГРЕГАЦІЯ:');
+  buffer.writeln('  Усього прочитано сторінок: $totalPages');
+  buffer
+      .writeln('  Середній обсяг книги: ${avgPages.toStringAsFixed(1)} стор.');
+  if (longestBook != null) {
+    buffer.writeln(
+      '  Найбільша книга: «${longestBook.title}» (${longestBook.pages} стор.)',
+    );
+  }
+  buffer.writeln(
+    '  Перша книга жанру "$targetSearchGenre": «${sampleGenreBook.title}»',
+  );
+  buffer.writeln();
+
+  buffer.writeln('3. СТАТИСТИКА ЗА ЖАНРАМИ:');
+  final Map<String, List<Book>> grouped = groupBooksByGenre(validBooks);
+  final Map<String, GenreStats> stats = calculateGenreStats(grouped);
+  stats.forEach((String genre, GenreStats item) {
+    buffer.writeln(
+      '  $genre$separator${item.count} кн.$separator'
+      'сума: ${item.totalPages} стор.$separator'
+      'середнє: ${item.averagePages.toStringAsFixed(1)} стор.',
+    );
+  });
+  buffer.writeln();
+
+  final String directionLabel = ascending ? 'за зростанням' : 'за спаданням';
+  buffer.writeln(
+    '4. ТОП-$topCount КНИГ ЗА КІЛЬКІСТЮ СТОРІНОК ($directionLabel):',
+  );
+  final List<Book> sortedByPages = sortBooksByPages(
+    validBooks,
+    ascending: ascending,
+  ).take(topCount).toList();
+
+  for (final Book book in sortedByPages) {
+    final String authorText =
+        maskAuthors ? maskAuthorSurname(book.author) : book.author;
+    final int daysAgo = calculateDaysSinceRead(book, referenceDate: current);
+    buffer.writeln(
+      '  $authorText$separator${book.title}$separator'
+      '${book.year} р.$separator${book.pages} стор.$separator'
+      '${book.genre}$separator$daysAgo дн. тому',
+    );
+  }
+  buffer.writeln();
+
+  buffer.writeln('5. ОСТАННІ ПРОЧИТАНІ КНИГИ (СОРТУВАННЯ ЗА ДАТОЮ):');
+  final List<Book> sortedByDate = sortBooksByReadDate(
+    validBooks,
+    ascending: false,
+  ).take(topCount).toList();
+
+  for (final Book book in sortedByDate) {
+    final String formattedDate = book.readDate.toIso8601String().split('T')[0];
+    buffer
+        .writeln('  $formattedDate$separator${book.author} — «${book.title}»');
+  }
+  buffer.writeln();
+
+  buffer.writeln(
+    '6. КНИГИ ОБСЯГОМ ВІД $defaultMinPagesThreshold СТОРІНОК (КОНВЕЄР WHERE -> MAP):',
+  );
+  final List<String> longBooks = formatLongBooksSummaries(
+    validBooks,
+    minPages: defaultMinPagesThreshold,
+    maskAuthors: maskAuthors,
+    referenceDate: current,
+  );
+  for (final String summary in longBooks) {
+    buffer.writeln('  • $summary');
+  }
+  buffer.writeln(divider);
+
+  return buffer.toString();
+}
