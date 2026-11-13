@@ -1,0 +1,9 @@
+name: home_library_oop
+description: Об'єктно-орієнтована модель предметної області «Домашня бібліотека» (ЛР 2).
+version: 1.0.0
+
+environment:
+  sdk: ^3.13.0
+
+dev_dependencies:
+  lints: ^5.0.0
