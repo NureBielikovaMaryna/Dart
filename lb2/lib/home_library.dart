@@ -181,3 +181,215 @@ enum BookGenre {
   }
 }
 
+/// Контракт сутності, яка має унікальний рядковий ідентифікатор.
+abstract interface class Identifiable {
+  /// Унікальний ідентифікатор об'єкта.
+  String get id;
+}
+
+/// Абстрактний базовий клас для будь-якого елемента домашньої бібліотеки.
+abstract class LibraryEntry {
+  /// Автор твору.
+  String get author;
+
+  /// Назва твору.
+  String get title;
+
+  /// Рік видання або випуску.
+  int get year;
+
+  /// Створює екземпляр базового елемента бібліотеки.
+  const LibraryEntry();
+}
+
+/// Домішка форматування бібліографічного посилання для підкласів [LibraryEntry].
+mixin CitationFormatter on LibraryEntry {
+  /// Формує короткий бібліографічний опис елемента бібліотеки.
+  String formatCitation({bool maskAuthor = false}) {
+    final String displayAuthor = maskAuthor ? author.maskSurname() : author;
+    return '$displayAuthor «$title» ($year р.)';
+  }
+}
+
+/// Незмінна сутність книги, оголошена за допомогою первинного конструктора Dart 3.13.
+class Book(
+  @override final String author,
+  @override final String title,
+  @override final int year,
+  final int pages,
+  final BookGenre genre,
+  final DateTime readDate,
+) extends LibraryEntry with CitationFormatter implements Identifiable {
+  /// Внутрішній кеш створених екземплярів книг.
+  static final Map<String, Book> _cache = <String, Book>{};
+
+  /// Розбирає один CSV-рядок [line] та створює екземпляр [Book].
+  ///
+  /// Генерує [FormatException], якщо формат рядка або діапазони значень некоректні.
+  factory Book.fromCsv(String line) {
+    final List<String> parts = line
+        .split(fieldSeparator)
+        .map((String item) => item.trim())
+        .toList();
+
+    if (parts.length != expectedFieldCount) {
+      throw FormatException(
+        'Очікувалося $expectedFieldCount полів, отримано ${parts.length}: "$line"',
+      );
+    }
+
+    final String parsedAuthor = parts[0];
+    final String parsedTitle = parts[1];
+    final int? parsedYear = int.tryParse(parts[2]);
+    final int? parsedPages = int.tryParse(parts[3]);
+    final BookGenre parsedGenre = BookGenre.fromLabel(parts[4]);
+    final DateTime? parsedDate = DateTime.tryParse(parts[5]);
+
+    if (parsedAuthor.isEmpty || parsedTitle.isEmpty) {
+      throw FormatException('Порожній автор або назва у рядку "$line"');
+    }
+    if (parsedYear == null ||
+        parsedYear < minPublicationYear ||
+        parsedYear > maxPublicationYear) {
+      throw FormatException(
+        'Некоректний рік видання "${parts[2]}" у записі "$parsedTitle"',
+      );
+    }
+    if (parsedPages == null ||
+        parsedPages < minPageCount ||
+        parsedPages > maxPageCount) {
+      throw FormatException(
+        'Некоректна кількість сторінок "${parts[3]}" у записі "$parsedTitle"',
+      );
+    }
+    if (parsedDate == null) {
+      throw FormatException(
+        'Некоректна дата прочитання "${parts[5]}" у записі "$parsedTitle"',
+      );
+    }
+
+    return Book(
+      parsedAuthor,
+      parsedTitle,
+      parsedYear,
+      parsedPages,
+      parsedGenre,
+      parsedDate,
+    );
+  }
+
+  /// Повертає кешований екземпляр [Book] або створює й зберігає новий у кеші.
+  factory Book.cached({
+    required String author,
+    required String title,
+    required int year,
+    required int pages,
+    required BookGenre genre,
+    required DateTime readDate,
+  }) {
+    final String key = '$author|$title|$year';
+    return _cache.putIfAbsent(
+      key,
+      () => Book(author, title, year, pages, genre, readDate),
+    );
+  }
+
+  /// Повертає резервний екземпляр книги зі значеннями за замовчуванням.
+  factory Book.placeholder() {
+    return Book(
+      defaultPlaceholderAuthor,
+      defaultPlaceholderTitle,
+      minPublicationYear,
+      minPageCount,
+      BookGenre.other,
+      DateTime(minPublicationYear),
+    );
+  }
+
+  /// Безпечно розбирає CSV-рядок [line], повертаючи запис із результатом або помилкою.
+  static ({Book? book, String? error}) tryFromCsv(String line) {
+    try {
+      return (book: Book.fromCsv(line), error: null);
+    } on FormatException catch (exception) {
+      return (book: null, error: exception.message);
+    }
+  }
+
+  /// Повертає поточний розмір внутрішнього кешу книг.
+  static int get cacheSize => _cache.length;
+
+  /// Очищає внутрішній кеш книг.
+  static void clearCache() => _cache.clear();
+
+  @override
+  String get id => '${author.trim()}_${title.trim()}_$year';
+
+  /// Вік видання книги у роках станом на поточний рік.
+  int get editionAgeYears => maxPublicationYear - year;
+
+  /// Ознака об'ємної книги (від [largeBookPagesThreshold] сторінок).
+  bool get isLargeVolume => pages >= largeBookPagesThreshold;
+
+  /// Орієнтовний час прочитання книги у годинах.
+  double get estimatedReadingHours => pages / averagePagesPerHour;
+
+  @override
+  String toString() {
+    return 'Book(author: $author, title: "$title", year: $year, '
+        'pages: $pages, genre: ${genre.titleUk}, readDate: ${readDate.toIsoDateOnly()})';
+  }
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) {
+      return true;
+    }
+    return other is Book &&
+        other.author == author &&
+        other.title == title &&
+        other.year == year &&
+        other.pages == pages &&
+        other.genre == genre &&
+        other.readDate == readDate;
+  }
+
+  @override
+  int get hashCode => Object.hash(author, title, year, pages, genre, readDate);
+}
+
+/// Другий клас ієрархії (аудіокнига), що використовує домішку [CitationFormatter].
+class AudioBook extends LibraryEntry
+    with CitationFormatter
+    implements Identifiable {
+  @override
+  final String author;
+
+  @override
+  final String title;
+
+  @override
+  final int year;
+
+  /// Диктор аудіокниги.
+  final String narrator;
+
+  /// Тривалість аудіокниги у хвилинах.
+  final int durationMinutes;
+
+  /// Створює незмінний екземпляр аудіокниги.
+  const AudioBook({
+    required this.author,
+    required this.title,
+    required this.year,
+    required this.narrator,
+    required this.durationMinutes,
+  });
+
+  @override
+  String get id => 'audio_${author.trim()}_${title.trim()}_$year';
+
+  @override
+  String toString() {
+    return 'AudioBook(${formatCitation()}, диктор: $narrator, $durationMinutes хв)';
+  }
+}
