@@ -488,3 +488,45 @@ String classifyBookInsight(Book book, ReadingStatus status) {
     PlannedReading() => 'У черзі на майбутнє',
   };
 }
+
+/// Узагальнене сховище сутностей, що реалізують інтерфейс [Identifiable].
+class LibraryRepository<T extends Identifiable> {
+  final Map<String, T> _items = <String, T>{};
+
+  /// Додає або оновлює сутність [item] у сховищі за її ідентифікатором.
+  void add(T item) {
+    _items[item.id] = item;
+  }
+
+  /// Додає всі елементи з колекції [entries] до сховища.
+  void addAll(Iterable<T> entries) {
+    for (final T item in entries) {
+      add(item);
+    }
+  }
+
+  /// Шукає сутність за ідентифікатором [id] або повертає `null`.
+  T? findById(String id) => _items[id];
+
+  /// Видаляє сутність за ідентифікатором [id] та повертає видалений елемент.
+  T? removeById(String id) => _items.remove(id);
+
+  /// Повертає всі елементи сховища, які задовольняють предикат [test].
+  Iterable<T> where(bool Function(T item) test) => _items.values.where(test);
+
+  /// Групує елементи сховища за ключем, обчисленим функцією [keySelector].
+  Map<K, List<T>> groupBy<K>(K Function(T item) keySelector) {
+    final Map<K, List<T>> grouped = <K, List<T>>{};
+    for (final T item in _items.values) {
+      grouped.putIfAbsent(keySelector(item), () => <T>[]).add(item);
+    }
+    return grouped;
+  }
+
+  /// Усі збережені елементи сховища.
+  Iterable<T> get values => _items.values;
+
+  /// Кількість елементів у сховищі.
+  int get length => _items.length;
+}
+
