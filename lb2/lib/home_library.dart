@@ -393,3 +393,98 @@ class AudioBook extends LibraryEntry
     return 'AudioBook(${formatCitation()}, диктор: $narrator, $durationMinutes хв)';
   }
 }
+
+/// Запечатана ієрархія станів читання книги.
+sealed class ReadingStatus {
+  /// Створює стан читання.
+  const ReadingStatus();
+
+  /// Поліморфний метод текстового опису поточного стану.
+  String describeStatus();
+}
+
+/// Стан книги, запланованої до прочитання.
+final class PlannedReading extends ReadingStatus {
+  /// Рівень пріоритету у списку читання (1 — найвищий).
+  final int priority;
+
+  /// Створює стан запланованої книги.
+  const PlannedReading({required this.priority});
+
+  @override
+  String describeStatus() => 'Заплановано (пріоритет #$priority)';
+}
+
+/// Стан книги, яка зараз перебуває у процесі читання.
+final class InProgressReading extends ReadingStatus {
+  /// Поточна прочитана сторінка.
+  final int currentPage;
+
+  /// Загальна кількість сторінок у книзі.
+  final int totalPages;
+
+  /// Створює стан активного читання книги.
+  const InProgressReading({
+    required this.currentPage,
+    required this.totalPages,
+  });
+
+  @override
+  String describeStatus() {
+    final double percent = totalPages > 0
+        ? (currentPage / totalPages) * 100
+        : 0.0;
+    return 'Читаю зараз: $currentPage з $totalPages стор. (${percent.toStringAsFixed(0)}%)';
+  }
+}
+
+/// Стан повністю прочитаної книги.
+final class CompletedReading extends ReadingStatus {
+  /// Оцінка читача за п'ятибальною шкалою.
+  final double rating;
+
+  /// Дата завершення читання.
+  final DateTime finishedDate;
+
+  /// Створює стан прочитаної книги.
+  const CompletedReading({required this.rating, required this.finishedDate});
+
+  @override
+  String describeStatus() =>
+      'Прочитано ${finishedDate.toIsoDateOnly()} (оцінка: ${rating.toStringAsFixed(1)}/5.0)';
+}
+
+/// Обчислює числовий індекс уваги до книги через вичерпний `switch`-вираз без `default`.
+int calculateStatusPriorityScore(ReadingStatus status) {
+  return switch (status) {
+    PlannedReading(:final int priority) =>
+      plannedBaseScore - priority * plannedPriorityMultiplier,
+    InProgressReading(:final int currentPage, :final int totalPages) =>
+      inProgressBaseScore +
+          (totalPages > 0
+              ? ((currentPage / totalPages) * inProgressPercentMultiplier)
+                    .round()
+              : 0),
+    CompletedReading() => completedBaseScore,
+  };
+}
+
+/// Формує рекомендацію щодо книги за допомогою зіставлення зі зразком та охоронця `when`.
+String classifyBookInsight(Book book, ReadingStatus status) {
+  return switch (status) {
+    CompletedReading(:final double rating)
+        when rating >= masterpieceMinRating && book.isLargeVolume =>
+      'Монументальний шедевр (${book.pages} стор., оцінка $rating)',
+    CompletedReading(:final double rating)
+        when rating >= recommendedMinRating =>
+      'Рекомендована книга (оцінка $rating)',
+    CompletedReading() => 'Прочитано для ознайомлення',
+    InProgressReading(:final int currentPage, :final int totalPages)
+        when totalPages > 0 && currentPage / totalPages >= halfProgressRatio =>
+      'Понад половину позаду ($currentPage/$totalPages стор.)',
+    InProgressReading() => 'На початковому етапі читання',
+    PlannedReading(:final int priority) when priority == topReadingPriority =>
+      'Першочергова книга у списку',
+    PlannedReading() => 'У черзі на майбутнє',
+  };
+}
