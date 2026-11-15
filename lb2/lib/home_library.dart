@@ -530,3 +530,174 @@ class LibraryRepository<T extends Identifiable> {
   int get length => _items.length;
 }
 
+/// Обчислює зведені показники каталогу книг та повертає їх у вигляді запису (`Record`).
+({int totalBooks, int totalPages, double averagePages, Book? longestBook})
+summarizeCatalog(Iterable<Book> books) {
+  final List<Book> list = books.toList();
+  if (list.isEmpty) {
+    return (totalBooks: 0, totalPages: 0, averagePages: 0.0, longestBook: null);
+  }
+
+  final int totalPages = list
+      .map((Book book) => book.pages)
+      .fold<int>(0, (int sum, int pages) => sum + pages);
+  final Book longestBook = list.fold<Book>(
+    list.first,
+    (Book best, Book current) => current.pages > best.pages ? current : best,
+  );
+
+  return (
+    totalBooks: list.length,
+    totalPages: totalPages,
+    averagePages: totalPages / list.length,
+    longestBook: longestBook,
+  );
+}
+
+/// Перевіряє поведінку двох рівних за значенням об'єктів [Book] у множині [Set].
+int verifySetUniqueness(Book sample) {
+  final Book clone = Book(
+    sample.author,
+    sample.title,
+    sample.year,
+    sample.pages,
+    sample.genre,
+    sample.readDate,
+  );
+  final Set<Book> uniqueBooks = <Book>{sample, clone};
+  return uniqueBooks.length;
+}
+
+/// Формує підсумковий звіт про роботу об'єктно-орієнтованої моделі бібліотеки.
+String buildOopLibraryReport(List<String> csvLines, {DateTime? referenceDate}) {
+  final DateTime current = referenceDate ?? DateTime.now();
+  final StringBuffer buffer = StringBuffer();
+  final String divider = reportDividerChar * reportDividerWidth;
+
+  final LibraryRepository<Book> bookRepository = LibraryRepository<Book>();
+  final List<String> parseErrors = <String>[];
+
+  Book.clearCache();
+
+  for (final String line in csvLines) {
+    final (:Book? book, :String? error) = Book.tryFromCsv(line);
+    if (book == null) {
+      parseErrors.add(error ?? 'Невідома помилка розбору CSV');
+      continue;
+    }
+    final Book cachedBook = Book.cached(
+      author: book.author,
+      title: book.title,
+      year: book.year,
+      pages: book.pages,
+      genre: book.genre,
+      readDate: book.readDate,
+    );
+    bookRepository.add(cachedBook);
+  }
+
+  final (
+    :int totalBooks,
+    :int totalPages,
+    :double averagePages,
+    :Book? longestBook,
+  ) = summarizeCatalog(
+    bookRepository.values,
+  );
+
+  buffer.writeln(divider);
+  buffer.writeln('ОБ’ЄКТНО-ОРІЄНТОВАНИЙ ЗВІТ «ДОМАШНЯ БІБЛІОТЕКА» (ЛР 2)');
+  buffer.writeln(divider);
+  buffer.writeln('Успішно завантажено книг у репозиторій: $totalBooks');
+  buffer.writeln(
+    'Екземплярів у фабричному кеші Book.cached: ${Book.cacheSize}',
+  );
+  buffer.writeln('Помилок розбору CSV: ${parseErrors.length}');
+  buffer.writeln();
+
+  buffer.writeln('1. ПОМИЛКИ РОЗБОРУ CSV ЧЕРЕЗ Book.fromCsv:');
+  for (final String err in parseErrors) {
+    buffer.writeln('  • $err');
+  }
+  buffer.writeln();
+
+  buffer.writeln('2. АГРЕГАЦІЯ КАТАЛОГУ (ДЕСТРУКТУРИЗАЦІЯ RECORD):');
+  buffer.writeln('  Загальна кількість сторінок: $totalPages');
+  buffer.writeln(
+    '  Середній обсяг книги: ${averagePages.toStringAsFixed(1)} стор.',
+  );
+  if (longestBook != null) {
+    final int setCount = verifySetUniqueness(longestBook);
+    buffer.writeln(
+      '  Найбільша книга: ${longestBook.formatCitation()} — ${longestBook.pages} стор. '
+      '(~${longestBook.estimatedReadingHours.toStringAsFixed(1)} год читання)',
+    );
+    buffer.writeln(
+      '  Перевірка Set<Book> для двох однакових об’єктів: розмір = $setCount',
+    );
+  }
+  buffer.writeln();
+
+  buffer.writeln('3. ГРУПУВАННЯ ЗА ЖАНРАМИ (ENUM З ПОЛЯМИ ТА МЕТОДАМИ):');
+  final Map<BookGenre, List<Book>> byGenre = bookRepository.groupBy(
+    (Book book) => book.genre,
+  );
+  byGenre.forEach((BookGenre genre, List<Book> genreBooks) {
+    final int genrePages = genreBooks
+        .map((Book item) => item.pages)
+        .fold<int>(0, (int sum, int pages) => sum + pages);
+    buffer.writeln(
+      '  ${genre.formatBadge()}$defaultColumnSeparator'
+      '${genreBooks.length} кн.$defaultColumnSeparator$genrePages стор.',
+    );
+  });
+  buffer.writeln();
+
+  buffer.writeln(
+    '4. ЗАПЕЧАТАНА ІЄРАРХІЯ ReadingStatus ТА ЗІСТАВЛЕННЯ ЗІ ЗРАЗКОМ (when):',
+  );
+  final List<Book> sampleBooks = bookRepository.values.take(3).toList();
+  if (sampleBooks.length == 3) {
+    final List<(Book, ReadingStatus)> trackedItems = <(Book, ReadingStatus)>[
+      (
+        sampleBooks[0],
+        CompletedReading(rating: 4.8, finishedDate: sampleBooks[0].readDate),
+      ),
+      (
+        sampleBooks[1],
+        InProgressReading(currentPage: 160, totalPages: sampleBooks[1].pages),
+      ),
+      (sampleBooks[2], const PlannedReading(priority: topReadingPriority)),
+    ];
+
+    for (final (Book book, ReadingStatus status) in trackedItems) {
+      final int score = calculateStatusPriorityScore(status);
+      final String insight = classifyBookInsight(book, status);
+      buffer.writeln(
+        '  • ${book.formatCitation(maskAuthor: true)}: ${status.describeStatus()} | '
+        'індекс=$score | $insight',
+      );
+    }
+  }
+  buffer.writeln();
+
+  buffer.writeln(
+    '5. ДОМІШКА CitationFormatter У ДРУГОМУ КЛАСІ ІЄРАРХІЇ (AudioBook):',
+  );
+  const AudioBook sampleAudio = AudioBook(
+    author: 'Герберт Ф.',
+    title: 'Дюна (аудіоверсія)',
+    year: 2021,
+    narrator: 'Коваленко О.',
+    durationMinutes: 1260,
+  );
+  final Book fallbackBook = Book.placeholder();
+  buffer.writeln('  • $sampleAudio');
+  buffer.writeln(
+    '  • Резервний екземпляр Book.placeholder(): ${fallbackBook.formatCitation()} '
+    '(вік видання: ${fallbackBook.editionAgeYears} р., прочитано ${fallbackBook.readDate.daysElapsedUntil(current)} дн. тому)',
+  );
+  buffer.writeln(divider);
+
+  return buffer.toString();
+}
