@@ -1,0 +1,209 @@
+/// Асинхронна та паралельна обробка даних предметної області «Домашня бібліотека» (ЛР 3).
+library;
+
+import 'dart:async';
+import 'dart:isolate';
+
+/// Символ-роздільник полів у вхідному CSV-рядку.
+const String fieldSeparator = ';';
+
+/// Очікувана кількість полів у одному CSV-рядку про книгу.
+const int expectedFieldCount = 6;
+
+/// Мінімально допустимий рік видання книги.
+const int minPublicationYear = 1450;
+
+/// Максимально допустимий рік видання книги.
+const int maxPublicationYear = 2026;
+
+/// Мінімально допустима кількість сторінок у книзі.
+const int minPageCount = 1;
+
+/// Максимально допустима кількість сторінок у книзі.
+const int maxPageCount = 10000;
+
+/// Затримка імітації мережевого або дискового звернення до сховища (мс).
+const int defaultStorageDelayMs = 120;
+
+/// Затримка кожної з трьох тестових асинхронних операцій для вимірювання Stopwatch (мс).
+const int benchmarkOperationDelayMs = 500;
+
+/// Інтервал видачі елементів генератором `async*` (мс).
+const int streamItemIntervalMs = 60;
+
+/// Кількість подій, які відбирає конвеєр трансформації потоку (`take`).
+const int pipelineTakeLimit = 2;
+
+/// Кількість ітерацій важкого синхронного обчислення для порівняння з `Isolate.run`.
+const int heavyComputationIterations = 45000000;
+
+/// Модуль для обчислення контрольної суми у важкому обчисленні.
+const int checksumModulo = 1000000007;
+
+/// Глобальний лічильник у пам'яті головного ізоляту для перевірки ізоляції пам'яті.
+int globalAuditCounter = 0;
+
+/// Набір вхідних CSV-рядків для наповнення асинхронного сховища.
+const List<String> sampleCsvBooks = <String>[
+  'Бредбері Р.;451 градус за Фаренгейтом;1953;256;Фантастика;2025-12-03',
+  'Герберт Ф.;Дюна;1965;704;Фантастика;2026-01-18',
+  'Кіз Д.;Квіти для Елджернона;1966;312;Драма;2026-02-05',
+  'Ремарк Е. М.;Три товариші;1936;480;Класика;2026-02-21',
+  'Мартін Р.;Чистий код;2008;464;Програмування;2026-03-14',
+  'Жадан С.;Інтернат;2017;336;Проза;2026-06-01',
+];
+
+/// Контракт сутності, яка має унікальний рядковий ідентифікатор.
+abstract interface class Identifiable {
+  /// Унікальний ідентифікатор сутності.
+  String get id;
+}
+
+/// Перелічення жанрів книг із українською назвою.
+enum BookGenre {
+  scienceFiction('Фантастика'),
+  drama('Драма'),
+  classics('Класика'),
+  prose('Проза'),
+  programming('Програмування'),
+  other('Інше');
+
+  /// Локалізована назва жанру.
+  final String titleUk;
+
+  /// Створює елемент перелічення [BookGenre].
+  const BookGenre(this.titleUk);
+
+  /// Розпізнає жанр за текстовою назвою [label].
+  static BookGenre fromLabel(String label) {
+    final String normalized = label.trim().toLowerCase();
+    for (final BookGenre genre in BookGenre.values) {
+      if (genre.titleUk.toLowerCase() == normalized) {
+        return genre;
+      }
+    }
+    return BookGenre.other;
+  }
+}
+
+/// Незмінна сутність книги предметної області «Домашня бібліотека».
+class Book(
+  final String author,
+  final String title,
+  final int year,
+  final int pages,
+  final BookGenre genre,
+  final DateTime readDate,
+) implements Identifiable {
+  /// Розбирає один CSV-рядок [line] у незмінний екземпляр [Book].
+  factory Book.fromCsv(String line) {
+    final List<String> parts = line
+        .split(fieldSeparator)
+        .map((String item) => item.trim())
+        .toList();
+
+    if (parts.length != expectedFieldCount) {
+      throw FormatException(
+        'Очікувалося $expectedFieldCount полів, отримано ${parts.length}: "$line"',
+      );
+    }
+
+    final int? parsedYear = int.tryParse(parts[2]);
+    final int? parsedPages = int.tryParse(parts[3]);
+    final DateTime? parsedDate = DateTime.tryParse(parts[5]);
+
+    if (parts[0].isEmpty || parts[1].isEmpty) {
+      throw FormatException('Порожній автор або назва у рядку "$line"');
+    }
+    if (parsedYear == null ||
+        parsedYear < minPublicationYear ||
+        parsedYear > maxPublicationYear) {
+      throw FormatException('Некоректний рік "${parts[2]}"');
+    }
+    if (parsedPages == null ||
+        parsedPages < minPageCount ||
+        parsedPages > maxPageCount) {
+      throw FormatException('Некоректна кількість сторінок "${parts[3]}"');
+    }
+    if (parsedDate == null) {
+      throw FormatException('Некоректна дата "${parts[5]}"');
+    }
+
+    return Book(
+      parts[0],
+      parts[1],
+      parsedYear,
+      parsedPages,
+      BookGenre.fromLabel(parts[4]),
+      parsedDate,
+    );
+  }
+
+  @override
+  String get id => '${author.trim()}_${title.trim()}_$year';
+
+  @override
+  String toString() => '$author — «$title» ($year р., $pages стор.)';
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) {
+      return true;
+    }
+    return other is Book &&
+        other.author == author &&
+        other.title == title &&
+        other.year == year &&
+        other.pages == pages &&
+        other.genre == genre &&
+        other.readDate == readDate;
+  }
+
+  @override
+  int get hashCode => Object.hash(author, title, year, pages, genre, readDate);
+}
+
+/// Запечатана ієрархія подій домашньої бібліотеки для потокової обробки.
+sealed class LibraryEvent {
+  /// Ідентифікатор книги, якої стосується подія.
+  final String bookId;
+
+  /// Короткий текстовий опис події.
+  final String description;
+
+  /// Створює подію бібліотеки.
+  const LibraryEvent({required this.bookId, required this.description});
+}
+
+/// Подія додавання нової книги до бібліотеки.
+final class BookAddedEvent extends LibraryEvent {
+  /// Кількість сторінок доданої книги.
+  final int pages;
+
+  /// Створює подію додавання книги.
+  const BookAddedEvent({
+    required super.bookId,
+    required super.description,
+    required this.pages,
+  });
+}
+
+/// Подія оновлення статусу читання книги.
+final class BookStatusUpdatedEvent extends LibraryEvent {
+  /// Новий прогрес читання у відсотках.
+  final int progressPercent;
+
+  /// Створює подію зміни прогресу читання.
+  const BookStatusUpdatedEvent({
+    required super.bookId,
+    required super.description,
+    required this.progressPercent,
+  });
+}
+
+/// Подія видалення книги зі сховища.
+final class BookRemovedEvent extends LibraryEvent {
+  /// Створює подію видалення книги.
+  const BookRemovedEvent({required super.bookId, required super.description});
+}
+

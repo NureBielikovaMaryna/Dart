@@ -1,0 +1,10 @@
+name: home_library_async
+description: Асинхронна та паралельна обробка даних предметної області «Домашня бібліотека» (ЛР 3).
+version: 1.0.0
+
+environment:
+  sdk: ^3.13.0
+
+dev_dependencies:
+  lints: ^5.0.0
+  test: ^1.25.0
