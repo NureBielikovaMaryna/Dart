@@ -207,3 +207,55 @@ final class BookRemovedEvent extends LibraryEvent {
   const BookRemovedEvent({required super.bookId, required super.description});
 }
 
+/// Асинхронне сховище сутностей предметної області з імітацією затримок.
+class AsyncLibraryRepository<T extends Identifiable> {
+  final Map<String, T> _items = <String, T>{};
+
+  /// Тривалість штучної затримки для операцій читання/запису.
+  final Duration latency;
+
+  /// Створює асинхронне сховище із заданою затримкою [latency].
+  AsyncLibraryRepository({
+    this.latency = const Duration(milliseconds: defaultStorageDelayMs),
+  });
+
+  /// Асинхронно зберігає або оновлює сутність [item] у сховищі.
+  Future<void> save(T item) async {
+    await Future<void>.delayed(latency);
+    _items[item.id] = item;
+  }
+
+  /// Асинхронно завантажує сутність за ідентифікатором [id] або повертає `null`.
+  Future<T?> load(String id) async {
+    await Future<void>.delayed(latency);
+    return _items[id];
+  }
+
+  /// Асинхронно видаляє сутність за ідентифікатором [id].
+  Future<bool> delete(String id) async {
+    await Future<void>.delayed(latency);
+    return _items.remove(id) != null;
+  }
+
+  /// Асинхронно повертає незмінний список усіх збережених сутностей.
+  Future<List<T>> loadAll() async {
+    await Future<void>.delayed(latency);
+    return List<T>.unmodifiable(_items.values);
+  }
+
+  /// Лінивий генератор `async*`, який видає сутності по одній із заданим інтервалом.
+  Stream<T> watchAll({
+    Duration interval = const Duration(milliseconds: streamItemIntervalMs),
+    void Function(String message)? onLifecycleLog,
+  }) async* {
+    onLifecycleLog?.call(
+      'Генератор watchAll розпочав виконання після підписки',
+    );
+    final List<T> snapshot = List<T>.of(_items.values);
+    for (final T item in snapshot) {
+      await Future<void>.delayed(interval);
+      yield item;
+    }
+  }
+}
+
