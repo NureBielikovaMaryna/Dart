@@ -259,3 +259,146 @@ class AsyncLibraryRepository<T extends Identifiable> {
   }
 }
 
+/// Імітує повільний асинхронний запит метаданих книги.
+Future<String> fetchBookMetadata(
+  String label, {
+  Duration delay = const Duration(milliseconds: benchmarkOperationDelayMs),
+  bool shouldFail = false,
+}) async {
+  await Future<void>.delayed(delay);
+  if (shouldFail) {
+    throw StateError('Помилка отримання метаданих для «$label»');
+  }
+  return 'Метадані: $label';
+}
+
+/// Порівнює час послідовного (`await`) та одночасного (`Future.wait`) виконання 3 операцій по 500 мс.
+Future<({int sequentialMs, int concurrentMs})>
+measureSequentialVsConcurrent() async {
+  final Stopwatch sequentialWatch = Stopwatch()..start();
+  await fetchBookMetadata('Книга 1');
+  await fetchBookMetadata('Книга 2');
+  await fetchBookMetadata('Книга 3');
+  sequentialWatch.stop();
+
+  final Stopwatch concurrentWatch = Stopwatch()..start();
+  await Future.wait<String>(<Future<String>>[
+    fetchBookMetadata('Книга 1'),
+    fetchBookMetadata('Книга 2'),
+    fetchBookMetadata('Книга 3'),
+  ]);
+  concurrentWatch.stop();
+
+  return (
+    sequentialMs: sequentialWatch.elapsedMilliseconds,
+    concurrentMs: concurrentWatch.elapsedMilliseconds,
+  );
+}
+
+/// Демонструє різницю між викликом `save` без `await` та з `await`.
+Future<({Book? withoutAwaitResult, Book? withAwaitResult})>
+demonstrateForgottenAwait(Book book) async {
+  // Запис триває 150 мс, а швидке читання — 20 мс.
+  final AsyncLibraryRepository<Book> repoWithoutAwait =
+      AsyncLibraryRepository<Book>(latency: const Duration(milliseconds: 20));
+
+  // Навмисно запускаємо повільне збереження без await.
+  unawaited(
+    Future<void>.delayed(const Duration(milliseconds: 150))
+        .then((_) => repoWithoutAwait.save(book)),
+  );
+  // Читання завершується через 20 мс — до того, як запис завершиться, тому повертає null.
+  final Book? immediateRead = await repoWithoutAwait.load(book.id);
+
+  final AsyncLibraryRepository<Book> repoWithAwait =
+      AsyncLibraryRepository<Book>(latency: const Duration(milliseconds: 40));
+  await repoWithAwait.save(book);
+  final Book? awaitedRead = await repoWithAwait.load(book.id);
+
+  return (withoutAwaitResult: immediateRead, withAwaitResult: awaitedRead);
+}
+
+/// Порівнює обробку помилки однієї з 3 одночасних операцій через `Future.wait` та `.wait`.
+Future<({String futureWaitSummary, String parallelWaitSummary})>
+compareWaitErrorHandling() async {
+  const Duration fastDelay = Duration(milliseconds: 60);
+
+  String futureWaitSummary = '';
+  try {
+    await Future.wait<String>(<Future<String>>[
+      fetchBookMetadata('Дюна', delay: fastDelay),
+      fetchBookMetadata(
+        'Пошкоджений запис',
+        delay: fastDelay,
+        shouldFail: true,
+      ),
+      fetchBookMetadata('Інтернат', delay: fastDelay),
+    ]);
+  } on StateError catch (error) {
+    futureWaitSummary =
+        'Future.wait перервався на першій помилці (${error.message}); успішні результати втрачено';
+  }
+
+  String parallelWaitSummary = '';
+  try {
+    await <Future<String>>[
+      fetchBookMetadata('Дюна', delay: fastDelay),
+      fetchBookMetadata(
+        'Пошкоджений запис',
+        delay: fastDelay,
+        shouldFail: true,
+      ),
+      fetchBookMetadata('Інтернат', delay: fastDelay),
+    ].wait;
+  } on ParallelWaitError<List<String?>, List<AsyncError?>> catch (error) {
+    final int succeededCount = error.values
+        .where((String? item) => item != null)
+        .length;
+    final int failedCount = error.errors
+        .where((AsyncError? item) => item != null)
+        .length;
+    parallelWaitSummary =
+        'ParallelWaitError зберіг $succeededCount успішних результатів та $failedCount помилку: ${error.values}';
+  }
+
+  return (
+    futureWaitSummary: futureWaitSummary,
+    parallelWaitSummary: parallelWaitSummary,
+  );
+}
+
+/// Доводить, що `try/catch` навколо виклику без `await` не перехоплює асинхронну помилку.
+Future<({bool caughtBySyncTryCatch, String zoneCaughtMessage})>
+demonstrateUncaughtAsyncError() async {
+  bool caughtBySyncTryCatch = false;
+  final Completer<String> zoneErrorCompleter = Completer<String>();
+
+  runZonedGuarded(
+    () {
+      try {
+        // Виклик без await: функція одразу повертає неповний Future,
+        // тому синхронний блок try/catch завершується до виникнення помилки.
+        unawaited(
+          fetchBookMetadata(
+            'Асинхронний збій',
+            delay: const Duration(milliseconds: 30),
+            shouldFail: true,
+          ),
+        );
+      } on Object {
+        caughtBySyncTryCatch = true;
+      }
+    },
+    (Object error, StackTrace stackTrace) {
+      if (!zoneErrorCompleter.isCompleted) {
+        zoneErrorCompleter.complete(error.toString());
+      }
+    },
+  );
+
+  final String zoneCaughtMessage = await zoneErrorCompleter.future;
+  return (
+    caughtBySyncTryCatch: caughtBySyncTryCatch,
+    zoneCaughtMessage: zoneCaughtMessage,
+  );
+}
