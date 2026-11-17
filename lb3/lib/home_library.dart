@@ -402,3 +402,27 @@ demonstrateUncaughtAsyncError() async {
     zoneCaughtMessage: zoneCaughtMessage,
   );
 }
+
+/// Перетворює потік подій бібліотеки конвеєром `where` -> `map` -> `take`.
+Stream<String> buildEventSummaryPipeline(
+  Stream<LibraryEvent> source, {
+  int limit = pipelineTakeLimit,
+}) {
+  return source
+      .where((LibraryEvent event) => event is! BookRemovedEvent)
+      .map(
+        (LibraryEvent event) => switch (event) {
+          BookAddedEvent(:final String description, :final int pages) =>
+            '[ДОДАНО] $description ($pages стор.)',
+          BookStatusUpdatedEvent(
+            :final String description,
+            :final int progressPercent,
+          ) =>
+            '[ПРОГРЕС $progressPercent%] $description',
+          BookRemovedEvent(:final String description) =>
+            '[ВИДАЛЕНО] $description',
+        },
+      )
+      .take(limit);
+}
+
