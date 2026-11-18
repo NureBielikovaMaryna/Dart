@@ -426,3 +426,52 @@ Stream<String> buildEventSummaryPipeline(
       .take(limit);
 }
 
+/// Важке синхронне обчислення контрольної суми каталогу (імітація індексації мільйонів записів).
+int computeHeavyCatalogChecksum(int iterations) {
+  // Спроба змінити глобальну змінну: усередині Isolate.run зміниться лише копія
+  // у пам'яті робочого ізоляту, а значення в головному ізоляті залишиться незмінним.
+  globalAuditCounter += 1;
+
+  int accumulator = 17;
+  for (int i = 1; i <= iterations; i++) {
+    accumulator = ((accumulator * 31) + (i ^ (i >> 3))) % checksumModulo;
+  }
+  return accumulator;
+}
+
+/// Порівнює виконання важкого обчислення у головному ізоляті та в `Isolate.run`.
+Future<
+  ({
+    int syncDurationMs,
+    int isolateDurationMs,
+    int checksum,
+    int globalCounterAfterIsolate,
+  })
+>
+benchmarkIsolateComputation({
+  int iterations = heavyComputationIterations,
+}) async {
+  globalAuditCounter = 0;
+
+  // 1. Винесення в окремий ізолят через Isolate.run
+  final Stopwatch isolateWatch = Stopwatch()..start();
+  final int isolateChecksum = await Isolate.run<int>(
+    () => computeHeavyCatalogChecksum(iterations),
+  );
+  isolateWatch.stop();
+  final int counterAfterWorker = globalAuditCounter;
+
+  // 2. Синхронний запуск у головному ізоляті
+  final Stopwatch syncWatch = Stopwatch()..start();
+  final int syncChecksum = computeHeavyCatalogChecksum(iterations);
+  syncWatch.stop();
+
+  assert(isolateChecksum == syncChecksum);
+
+  return (
+    syncDurationMs: syncWatch.elapsedMilliseconds,
+    isolateDurationMs: isolateWatch.elapsedMilliseconds,
+    checksum: isolateChecksum,
+    globalCounterAfterIsolate: counterAfterWorker,
+  );
+}
